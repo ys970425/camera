@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 모션 댄스 배틀 - MediaPipe Pose</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- TensorFlow.js & Pose Detection Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core@4.10.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter@4.10.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl@4.10.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.0"></script>
+
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #0b0f19;
+            color: #ffffff;
+            user-select: none;
+        }
+        .font-orbitron { font-family: 'Orbitron', sans-serif; }
+        .font-black-hans { font-family: 'Black Han Sans', sans-serif; }
+
+        /* Neon Glow Effects */
+        .glow-p1 {
+            box-shadow: 0 0 20px rgba(6, 182, 212, 0.6);
+            border-color: #06b6d4;
+        }
+        .glow-p2 {
+            box-shadow: 0 0 20px rgba(236, 72, 153, 0.6);
+            border-color: #ec4899;
+        }
+        .text-glow-p1 { text-shadow: 0 0 10px rgba(6, 182, 212, 0.8); }
+        .text-glow-p2 { text-shadow: 0 0 10px rgba(236, 72, 153, 0.8); }
+        
+        /* Video Container Mirror */
+        .mirror {
+            transform: scaleX(-1);
+        }
+        
+        /* Glassmorphism */
+        .glass-panel {
+            background: rgba(17, 24, 39, 0.75);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Pulse Animation */
+        @keyframes pulse-fast {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+        .animate-pulse-fast {
+            animation: pulse-fast 0.6s infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between p-2 md:p-6 overflow-x-hidden">
+
+    <!-- Top Bar Navigation & Header -->
+    <header class="w-full max-w-7xl mx-auto mb-4">
+        <div class="glass-panel rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="p-3 bg-indigo-600 rounded-xl shadow-lg">
+                    <i class="fa-solid fa-person-running text-2xl text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-black-hans tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-purple-400 to-pink-500">
+                        AI 2P 모션 댄스 배틀
+                    </h1>
+                    <p class="text-xs text-gray-400">MediaPipe Pose AI 기반 1:1 움직임 실시간 추적 게임</p>
+                </div>
+            </div>
+
+            <!-- Status Indicator -->
+            <div id="statusBadge" class="flex items-center gap-2 px-4 py-2 rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 text-sm font-semibold">
+                <span class="w-2.5 h-2.5 rounded-full bg-yellow-400 animate-ping"></span>
+                <span id="statusText">AI 모델 로딩 중...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content Grid -->
+    <main class="w-full max-w-7xl mx-auto grid grid-cols-1 gap-4 flex-grow">
+
+        <!-- Realtime Battle Power Bar (Tug of War) -->
+        <section class="glass-panel rounded-2xl p-4 flex flex-col gap-2">
+            <div class="flex justify-between items-center text-xs font-bold uppercase tracking-widest text-gray-300">
+                <span class="text-cyan-400 flex items-center gap-2 text-sm"><i class="fa-solid fa-user-ninja"></i> PLAYER 1 (좌측)</span>
+                <span id="battleStatusText" class="text-yellow-400 font-orbitron">REALTIME COMPETITION</span>
+                <span class="text-pink-500 flex items-center gap-2 text-sm">PLAYER 2 (우측) <i class="fa-solid fa-user-ninja"></i></span>
+            </div>
+            
+            <!-- Dynamic Progress Bar -->
+            <div class="relative w-full h-8 bg-gray-800 rounded-full overflow-hidden p-1 border border-gray-700 flex shadow-inner">
+                <div id="barP1" class="h-full bg-gradient-to-r from-cyan-600 to-cyan-400 rounded-l-full transition-all duration-150 flex items-center justify-start pl-3 font-orbitron font-black text-xs text-black" style="width: 50%;">
+                    <span id="percP1">50%</span>
+                </div>
+                <div id="barP2" class="h-full bg-gradient-to-l from-pink-600 to-pink-400 rounded-r-full transition-all duration-150 flex items-center justify-end pr-3 font-orbitron font-black text-xs text-black" style="width: 50%;">
+                    <span id="percP2">50%</span>
+                </div>
+                <!-- Center VS Badge -->
+                <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-gray-900 border-2 border-yellow-400 text-yellow-400 text-xs font-black font-orbitron px-2 py-0.5 rounded-full shadow-lg z-10">
+                    VS
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Game Stage & Video Feed -->
+        <section class="relative w-full flex flex-col items-center justify-center">
+            
+            <!-- Video & Canvas Container -->
+            <div class="relative w-full aspect-video max-h-[60vh] bg-black rounded-3xl overflow-hidden shadow-2xl border-2 border-gray-800 flex items-center justify-center">
+                
+                <!-- Hidden Video Element for Stream Input -->
+                <video id="webcam" class="absolute inset-0 w-full h-full object-cover mirror hidden" playsinline></video>
+                
+                <!-- Render Canvas -->
+                <canvas id="outputCanvas" class="w-full h-full object-cover mirror z-10"></canvas>
+
+                <!-- UI Overlays over Video -->
+                <!-- Split Screen Center Line -->
+                <div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1 border-r-2 border-dashed border-yellow-400/60 z-20 pointer-events-none flex flex-col justify-between items-center py-4">
+                    <span class="bg-yellow-400/20 text-yellow-300 border border-yellow-400 text-[10px] px-2 py-0.5 rounded-full backdrop-blur-md uppercase tracking-widest font-bold">중앙 분할선</span>
+                    <span class="bg-yellow-400/20 text-yellow-300 border border-yellow-400 text-[10px] px-2 py-0.5 rounded-full backdrop-blur-md uppercase tracking-widest font-bold">50 : 50</span>
+                </div>
+
+                <!-- Left Player Label -->
+                <div class="absolute top-4 left-4 z-20 pointer-events-none">
+                    <div class="glass-panel px-4 py-2 rounded-xl border-l-4 border-cyan-400">
+                        <p class="text-xs text-cyan-400 font-bold uppercase">Player 1</p>
+                        <p id="liveP1Score" class="text-2xl md:text-4xl font-orbitron font-black text-cyan-300 text-glow-p1">0</p>
+                    </div>
+                </div>
+
+                <!-- Right Player Label -->
+                <div class="absolute top-4 right-4 z-20 pointer-events-none text-right">
+                    <div class="glass-panel px-4 py-2 rounded-xl border-r-4 border-pink-500">
+                        <p class="text-xs text-pink-400 font-bold uppercase">Player 2</p>
+                        <p id="liveP2Score" class="text-2xl md:text-4xl font-orbitron font-black text-pink-300 text-glow-p2">0</p>
+                    </div>
+                </div>
+
+                <!-- Center Timer & Game Controls Overlay -->
+                <div class="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center">
+                    <div class="glass-panel px-6 py-2 rounded-2xl border border-yellow-500/40 text-center shadow-xl">
+                        <p class="text-[10px] text-gray-400 font-bold tracking-wider">남은 시간</p>
+                        <p id="timerDisplay" class="text-3xl md:text-5xl font-orbitron font-black text-yellow-400">30.0</p>
+                    </div>
+                </div>
+
+                <!-- Start Game Overlay Shield (Before start or after game over) -->
+                <div id="gameOverlay" class="absolute inset-0 bg-black/70 backdrop-blur-sm z-30 flex flex-col items-center justify-center p-6 text-center transition-all duration-300">
+                    <div class="max-w-md p-6 glass-panel rounded-3xl border border-gray-700 shadow-2xl flex flex-col items-center gap-4">
+                        <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-cyan-500 to-pink-500 flex items-center justify-center text-3xl shadow-lg animate-bounce">
+                            🔥
+                        </div>
+                        <h2 class="text-2xl md:text-3xl font-black-hans">30초 모션 배틀 시작</h2>
+                        <p class="text-sm text-gray-300 leading-relaxed">
+                            카메라 중앙을 기준으로 <span class="text-cyan-400 font-bold">좌측(P1)</span>과 <span class="text-pink-400 font-bold">우측(P2)</span>에 위치하세요.<br>
+                            팔과 다리를 크게 흔들수록 가중치가 부여되어 고득점합니다!
+                        </p>
+                        
+                        <button id="btnStartGame" disabled class="w-full py-4 px-8 bg-gradient-to-r from-cyan-500 via-indigo-600 to-pink-500 text-white font-black-hans text-xl rounded-2xl shadow-xl hover:opacity-90 active:scale-95 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                            게임 시작하기 (30초)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Particle Canvas for Confetti -->
+                <canvas id="confettiCanvas" class="absolute inset-0 w-full h-full pointer-events-none z-40"></canvas>
+            </div>
+        </section>
+
+        <!-- Lower Dashboard & Score History -->
+        <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            
+            <!-- Realtime Multiplier Info -->
+            <div class="glass-panel p-4 rounded-2xl flex flex-col justify-between">
+                <h3 class="text-sm font-bold text-gray-300 flex items-center gap-2 mb-2">
+                    <i class="fa-solid fa-calculator text-indigo-400"></i> 점수 가중치 알고리즘
+                </h3>
+                <ul class="text-xs text-gray-400 space-y-1.5">
+                    <li class="flex justify-between"><span>손목/팔꿈치 (팔 움직임):</span> <span class="text-cyan-400 font-bold">x 2.5 가중치</span></li>
+                    <li class="flex justify-between"><span>무릎/발목 (다리 움직임):</span> <span class="text-pink-400 font-bold">x 2.5 가중치</span></li>
+                    <li class="flex justify-between"><span>어깨/골반 (몸통 움직임):</span> <span class="text-yellow-400 font-bold">x 1.2 가중치</span></li>
+                    <li class="flex justify-between"><span>미세 떨림 방지:</span> <span class="text-emerald-400 font-bold">임계값 필터 적용</span></li>
+                </ul>
+            </div>
+
+            <!-- Game History Table (2 Columns layout) -->
+            <div class="glass-panel p-4 rounded-2xl md:col-span-2 flex flex-col">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-sm font-bold text-gray-300 flex items-center gap-2">
+                        <i class="fa-solid fa-trophy text-yellow-400"></i> 매치 기록 레코드
+                    </h3>
+                    <button id="btnClearHistory" class="text-xs text-gray-400 hover:text-red-400 transition-colors">
+                        <i class="fa-solid fa-trash-can"></i> 기록 삭제
+                    </button>
+                </div>
+                <div class="max-h-32 overflow-y-auto pr-1">
+                    <table class="w-full text-left text-xs text-gray-300">
+                        <thead class="text-gray-500 uppercase bg-gray-800/50 sticky top-0">
+                            <tr>
+                                <th class="py-2 px-3">라운드</th>
+                                <th class="py-2 px-3 text-cyan-400">Player 1</th>
+                                <th class="py-2 px-3 text-pink-400">Player 2</th>
+                                <th class="py-2 px-3">승리자</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyTableBody">
+                            <tr>
+                                <td colspan="4" class="text-center py-4 text-gray-500">아직 게임 기록이 없습니다. 게임을 시작해보세요!</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="w-full max-w-7xl mx-auto mt-6 text-center text-xs text-gray-500 py-2">
+        AI Pose Tracking Game Engine • Powered by MediaPipe & TensorFlow.js
+    </footer>
+
+    <script>
+        // ==========================================
+        // 1. Audio Effects & Confetti Helper Engine
+        // ==========================================
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playBeep(freq = 440, type = 'sine', duration = 0.1) {
+            try {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {
+                console.log('Audio error', e);
+            }
+        }
+
+        // Simple Canvas Confetti Particle Engine
+        const confettiCanvas = document.getElementById('confettiCanvas');
+        const confCtx = confettiCanvas.getContext('2d');
+        let confettiParticles = [];
+
+        function resizeConfetti() {
+            confettiCanvas.width = confettiCanvas.parentElement.clientWidth;
+            confettiCanvas.height = confettiCanvas.parentElement.clientHeight;
+        }
+        window.addEventListener('resize', resizeConfetti);
+        resizeConfetti();
+
+        function triggerConfetti() {
+            confettiParticles = [];
+            const colors = ['#06b6d4', '#ec4899', '#eab308', '#a855f7', '#10b981'];
+            for (let i = 0; i < 100; i++) {
+                confettiParticles.push({
+                    x: confettiCanvas.width / 2,
+                    y: confettiCanvas.height / 2,
+                    vx: (Math.random() - 0.5) * 12,
+                    vy: (Math.random() - 0.7) * 14,
+                    size: Math.random() * 8 + 4,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    life: 1.0
+                });
+            }
+        }
+
+        function updateAndDrawConfetti() {
+            confCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+            for (let i = confettiParticles.length - 1; i >= 0; i--) {
+                const p = confettiParticles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.3; // Gravity
+                p.life -= 0.015;
+
+                confCtx.fillStyle = p.color;
+                confCtx.globalAlpha = Math.max(0, p.life);
+                confCtx.fillRect(p.x, p.y, p.size, p.size);
+
+                if (p.life <= 0) confettiParticles.splice(i, 1);
+            }
+            confCtx.globalAlpha = 1.0;
+        }
+
+        // ==========================================
+        // 2. Global State & DOM Element References
+        // ==========================================
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('outputCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const btnStartGame = document.getElementById('btnStartGame');
+        const gameOverlay = document.getElementById('gameOverlay');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const statusBadge = document.getElementById('statusBadge');
+        const statusText = document.getElementById('statusText');
+
+        const liveP1Score = document.getElementById('liveP1Score');
+        const liveP2Score = document.getElementById('liveP2Score');
+        const barP1 = document.getElementById('barP1');
+        const barP2 = document.getElementById('barP2');
+        const percP1 = document.getElementById('percP1');
+        const percP2 = document.getElementById('percP2');
+        const historyTableBody = document.getElementById('historyTableBody');
+        const btnClearHistory = document.getElementById('btnClearHistory');
+
+        // Game Logic Variables
+        let detector = null;
+        let isGameRunning = false;
+        let gameTimeLeft = 30.0;
+        let timerInterval = null;
+        let matchCount = 0;
+
+        let scoreP1 = 0;
+        let scoreP2 = 0;
+
+        // Keypoint Cache for Previous Frame Distance Calculation
+        // Indexed by Player ('P1', 'P2') -> Array of keypoints {x, y}
+        let prevKeypointsP1 = null;
+        let prevKeypointsP2 = null;
+
+        // Joint Weight Definition Map (MoveNet keypoint names)
+        const KEYPOINT_WEIGHTS = {
+            'left_wrist': 2.5, 'right_wrist': 2.5,
+            'left_elbow': 2.5, 'right_elbow': 2.5,
+            'left_knee': 2.5, 'right_knee': 2.5,
+            'left_ankle': 2.5, 'right_ankle': 2.5,
+            'left_shoulder': 1.2, 'right_shoulder': 1.2,
+            'left_hip': 1.2, 'right_hip': 1.2,
+            'nose': 0.3, 'left_eye': 0.3, 'right_eye': 0.3
+        };
+
+        // ==========================================
+        // 3. Camera Setup & AI Pose Model Init
+        // ==========================================
+        async function setupCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+                    audio: false
+                });
+                video.srcObject = stream;
+                return new Promise((resolve) => {
+                    video.onloadedmetadata = () => {
+                        video.play();
+                        resolve(video);
+                    };
+                });
+            } catch (err) {
+                alert('카메라 권한을 허용해야 게임을 진행할 수 있습니다.');
+                console.error('Camera access error:', err);
+            }
+        }
+
+        async function initPoseDetector() {
+            try {
+                statusText.innerText = 'AI 모션 트래커 준비 중...';
+                
+                // Wait for TensorFlow.js backend initialization to prevent WebGPU/WebGL errors
+                try {
+                    await tf.setBackend('webgl');
+                } catch (e) {
+                    console.warn('WebGL backend unavailable, using default backend:', e);
+                }
+                await tf.ready();
+
+                // Initialize MoveNet MultiPose Model to track 2 players simultaneously
+                const detectorConfig = {
+                    modelType: poseDetection.movenet.modelType.MULTIPOSE_LIGHTNING,
+                    enableSmoothing: true
+                };
+                detector = await poseDetection.createDetector(poseDetection.SupportedModels.MoveNet, detectorConfig);
+
+                statusBadge.classList.remove('bg-yellow-500/20', 'text-yellow-400', 'border-yellow-500/30');
+                statusBadge.classList.add('bg-emerald-500/20', 'text-emerald-400', 'border-emerald-500/30');
+                statusText.innerText = 'AI 시스템 준비 완료!';
+                
+                btnStartGame.disabled = false;
+            } catch (err) {
+                statusText.innerText = '모델 로딩 실패';
+                console.error('Detector init error:', err);
+            }
+        }
+
+        // ==========================================
+        // 4. Movement & Scoring Algorithm Logic
+        // ==========================================
+        function calculatePoseMovement(currentKeypoints, prevKeypoints) {
+            if (!prevKeypoints || !currentKeypoints) return 0;
+
+            let totalMovementScore = 0;
+
+            currentKeypoints.forEach((kp, idx) => {
+                const prevKp = prevKeypoints[idx];
+                // Only evaluate keypoints with good confidence score (> 0.25)
+                if (kp && prevKp && kp.score > 0.25 && prevKp.score > 0.25) {
+                    // Euclidean distance delta
+                    const dx = kp.x - prevKp.x;
+                    const dy = kp.y - prevKp.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+
+                    // Ignore tiny jitter noise
+                    if (distance > 3.0) {
+                        const weight = KEYPOINT_WEIGHTS[kp.name] || 1.0;
+                        totalMovementScore += distance * weight;
+                    }
+                }
+            });
+
+            // Normalize and scale down score into manageable game points
+            return Math.round(totalMovementScore * 0.15);
+        }
+
+        // ==========================================
+        // 5. Main Render Loop & Pose Segmentation
+        // ==========================================
+        async function renderLoop() {
+            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+            }
+
+            // Draw current video frame to canvas
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            // Confetti particles update
+            updateAndDrawConfetti();
+
+            if (detector) {
+                try {
+                    // Detect all poses on screen (Player 1 & Player 2)
+                    const poses = await detector.estimatePoses(video, { maxPoses: 2 });
+
+                    let currentFrameP1Keypoints = null;
+                    let currentFrameP2Keypoints = null;
+
+                    poses.forEach((pose) => {
+                        if (!pose.keypoints) return;
+
+                        // Calculate center X coordinate of detected person to divide Left / Right
+                        const validKeypoints = pose.keypoints.filter(k => k.score > 0.3);
+                        if (validKeypoints.length === 0) return;
+
+                        const avgX = validKeypoints.reduce((acc, k) => acc + k.x, 0) / validKeypoints.length;
+                        // CSS 거울 모드(scaleX(-1))가 적용되어 있으므로 실제 x좌표계는 반대입니다.
+                        // 원본 영상의 우측(x > width/2)이 화면상 좌측(Player 1)에 위치합니다.
+                        const isPlayer1 = avgX > (canvas.width / 2); 
+
+                        if (isPlayer1) {
+                            currentFrameP1Keypoints = pose.keypoints;
+                            drawSkeleton(pose.keypoints, '#06b6d4', '#22d3ee'); // Cyan for P1
+                        } else {
+                            currentFrameP2Keypoints = pose.keypoints;
+                            drawSkeleton(pose.keypoints, '#ec4899', '#f472b6'); // Pink for P2
+                        }
+                    });
+
+                    // If game is active, calculate frame deltas and sum scores
+                    if (isGameRunning) {
+                        if (currentFrameP1Keypoints && prevKeypointsP1) {
+                            const p1Delta = calculatePoseMovement(currentFrameP1Keypoints, prevKeypointsP1);
+                            scoreP1 += p1Delta;
+                        }
+                        if (currentFrameP2Keypoints && prevKeypointsP2) {
+                            const p2Delta = calculatePoseMovement(currentFrameP2Keypoints, prevKeypointsP2);
+                            scoreP2 += p2Delta;
+                        }
+
+                        updateScoreUI();
+                    }
+
+                    // Update keypoint cache for next frame calculation
+                    prevKeypointsP1 = currentFrameP1Keypoints;
+                    prevKeypointsP2 = currentFrameP2Keypoints;
+
+                } catch (err) {
+                    console.error('Pose estimation loop error:', err);
+                }
+            }
+
+            requestAnimationFrame(renderLoop);
+        }
+
+        // Draw Joints and Skeleton Lines on Canvas
+        function drawSkeleton(keypoints, jointColor, lineColor) {
+            const adjacentPairs = poseDetection.util.getAdjacentPairs(poseDetection.SupportedModels.MoveNet);
+            
+            // Draw skeleton lines
+            adjacentPairs.forEach(([i, j]) => {
+                const kp1 = keypoints[i];
+                const kp2 = keypoints[j];
+                if (kp1.score > 0.3 && kp2.score > 0.3) {
+                    ctx.beginPath();
+                    ctx.moveTo(kp1.x, kp1.y);
+                    ctx.lineTo(kp2.x, kp2.y);
+                    ctx.strokeStyle = lineColor;
+                    ctx.lineWidth = 4;
+                    ctx.stroke();
+                }
+            });
+
+            // Draw joint dots
+            keypoints.forEach((kp) => {
+                if (kp.score > 0.3) {
+                    ctx.beginPath();
+                    ctx.arc(kp.x, kp.y, 6, 0, 2 * Math.PI);
+                    ctx.fillStyle = jointColor;
+                    ctx.shadowColor = jointColor;
+                    ctx.shadowBlur = 10;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+            });
+        }
+
+        // ==========================================
+        // 6. Game Controller & Score Tracking
+        // ==========================================
+        function updateScoreUI() {
+            liveP1Score.innerText = scoreP1.toLocaleString();
+            liveP2Score.innerText = scoreP2.toLocaleString();
+
+            const total = (scoreP1 + scoreP2) || 1;
+            const p1Ratio = Math.max(10, Math.min(90, Math.round((scoreP1 / total) * 100)));
+            const p2Ratio = 100 - p1Ratio;
+
+            barP1.style.width = `${p1Ratio}%`;
+            barP2.style.width = `${p2Ratio}%`;
+
+            percP1.innerText = `${p1Ratio}%`;
+            percP2.innerText = `${p2Ratio}%`;
+        }
+
+        function startGameTimer() {
+            // Reset state
+            scoreP1 = 0;
+            scoreP2 = 0;
+            gameTimeLeft = 30.0;
+            isGameRunning = true;
+
+            updateScoreUI();
+            gameOverlay.classList.add('hidden');
+            playBeep(880, 'sine', 0.3);
+
+            if (timerInterval) clearInterval(timerInterval);
+
+            timerInterval = setInterval(() => {
+                gameTimeLeft -= 0.1;
+                if (gameTimeLeft <= 0) {
+                    gameTimeLeft = 0;
+                    endGame();
+                }
+
+                // Countdown beep every second for final 5 seconds
+                if (gameTimeLeft <= 5 && Math.abs(gameTimeLeft - Math.round(gameTimeLeft)) < 0.05) {
+                    playBeep(600, 'square', 0.1);
+                }
+
+                timerDisplay.innerText = gameTimeLeft.toFixed(1);
+            }, 100);
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            clearInterval(timerInterval);
+            playBeep(1200, 'triangle', 0.6);
+            triggerConfetti();
+
+            matchCount++;
+
+            // Determine Winner
+            let winnerText = '';
+            let winnerBadge = '';
+
+            if (scoreP1 > scoreP2) {
+                winnerText = 'Player 1 승리! 🎉';
+                winnerBadge = '<span class="text-cyan-400 font-bold">Player 1</span>';
+            } else if (scoreP2 > scoreP1) {
+                winnerText = 'Player 2 승리! 🎉';
+                winnerBadge = '<span class="text-pink-400 font-bold">Player 2</span>';
+            } else {
+                winnerText = '무승부! 🤝';
+                winnerBadge = '<span class="text-yellow-400 font-bold">DRAW</span>';
+            }
+
+            // Add Record to History Table
+            const newRow = document.createElement('tr');
+            newRow.className = 'border-b border-gray-800 hover:bg-gray-800/30 transition-colors';
+            newRow.innerHTML = `
+                <td class="py-2.5 px-3 font-orbitron text-gray-400">#${matchCount}</td>
+                <td class="py-2.5 px-3 font-orbitron font-bold text-cyan-300">${scoreP1.toLocaleString()}</td>
+                <td class="py-2.5 px-3 font-orbitron font-bold text-pink-300">${scoreP2.toLocaleString()}</td>
+                <td class="py-2.5 px-3">${winnerBadge}</td>
+            `;
+
+            // Clear empty message if first row
+            if (matchCount === 1) {
+                historyTableBody.innerHTML = '';
+            }
+            historyTableBody.prepend(newRow);
+
+            // Show Game Over Overlay
+            gameOverlay.classList.remove('hidden');
+            gameOverlay.querySelector('h2').innerText = winnerText;
+            gameOverlay.querySelector('p').innerHTML = `
+                최종 점수<br>
+                <span class="text-cyan-400 font-bold text-lg">P1: ${scoreP1.toLocaleString()}점</span> vs 
+                <span class="text-pink-400 font-bold text-lg">P2: ${scoreP2.toLocaleString()}점</span>
+            `;
+            btnStartGame.innerText = '재경기 시작하기 (30초)';
+        }
+
+        // Clear History Handler
+        btnClearHistory.addEventListener('click', () => {
+            matchCount = 0;
+            historyTableBody.innerHTML = `
+                <tr>
+                    <td colspan="4" class="text-center py-4 text-gray-500">아직 게임 기록이 없습니다. 게임을 시작해보세요!</td>
+                </tr>
+            `;
+        });
+
+        // Event Listener for Start Game Button
+        btnStartGame.addEventListener('click', () => {
+            startGameTimer();
+        });
+
+        // ==========================================
+        // 7. App Initialization Entry Point
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', async () => {
+            await setupCamera();
+            await initPoseDetector();
+            renderLoop();
+        });
+    </script>
+</body>
+</html>
